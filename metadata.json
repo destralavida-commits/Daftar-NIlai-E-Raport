@@ -1,0 +1,6 @@
+{
+  "name": "E-NILAI TP",
+  "description": "Aplikasi pengolahan nilai sumatif berbasis Tujuan Pembelajaran (TP), analisis ketercapaian TP, deskripsi rapor otomatis, dan ekspor format e-Rapor untuk guru SD.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
