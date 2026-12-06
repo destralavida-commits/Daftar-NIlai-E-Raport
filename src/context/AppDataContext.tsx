@@ -692,6 +692,10 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       let nextCodeNum = existingNumbers.length > 0 ? Math.max(...existingNumbers) + 1 : 1;
 
       const now = Date.now();
+      const formatLowerStart = (val: string) => {
+        const t = val.trim();
+        return t ? t.charAt(0).toLowerCase() + t.slice(1) : '';
+      };
       const newTps: MasterTP[] = items.map((item) => {
         const tp: MasterTP = {
           id: generateId('tp'),
@@ -703,7 +707,7 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
           order: nextOrder,
           bab: item.bab.trim(),
           materi: item.materi.trim(),
-          deskripsi: item.deskripsi.trim(),
+          deskripsi: formatLowerStart(item.deskripsi),
           createdAt: now,
           updatedAt: now,
         };
@@ -733,9 +737,14 @@ export const AppDataProvider: React.FC<{ children: React.ReactNode }> = ({ child
       markSaving();
       const existing = masterTps.find((t) => t.id === id);
       if (!existing) return;
+      const normalizedPatch = { ...patch };
+      if (typeof normalizedPatch.deskripsi === 'string') {
+        const t = normalizedPatch.deskripsi.trim();
+        normalizedPatch.deskripsi = t ? t.charAt(0).toLowerCase() + t.slice(1) : '';
+      }
       const updated: MasterTP = {
         ...existing,
-        ...patch,
+        ...normalizedPatch,
         updatedAt: Date.now(),
       };
       await putInStore('masterTps', updated);

@@ -107,7 +107,7 @@ KETENTUAN WAJIB:
 2. Sertakan field "bab" dan "materi" yang sama persis dengan input pada masing-masing TP.
 3. Sesuaikan dengan Mata Pelajaran dan Tingkat Kelas SD yang diberikan.
 4. Gunakan bahasa Indonesia yang baik, jelas, baku, dan mudah dipahami.
-5. Setiap TP harus dimulai dengan kata kerja operasional yang terukur dan memuat SATU kemampuan/kompetensi yang jelas (contoh: "Mengidentifikasi...", "Menjelaskan...", "Menyebutkan...", "Membandingkan...", "Menerapkan...", "Menunjukkan...").
+5. Setiap TP WAJIB diawali huruf kecil (bukan huruf kapital) dan dimulai dengan kata kerja operasional yang terukur serta memuat SATU kemampuan/kompetensi yang jelas (contoh: "mengidentifikasi...", "menjelaskan...", "menyebutkan...", "membandingkan...", "menerapkan...", "menunjukkan...").
 6. Hindari kalimat TP yang berulang atau terlalu sulit untuk tingkat kelas SD tersebut.
 7. Akhiri kalimat TP dengan tanda titik (.), jangan sertakan nomor urut atau kode "TP 1" di dalam teks deskripsi.`
         : `Anda adalah ahli kurikulum dan perancang pembelajaran Sekolah Dasar (SD) Indonesia (Kurikulum Merdeka).
@@ -118,7 +118,7 @@ KETENTUAN WAJIB:
 2. Sesuaikan dengan Mata Pelajaran dan Tingkat Kelas SD yang diberikan.
 3. Sesuaikan secara tepat dengan BAB dan Materi yang dimasukkan guru.
 4. Gunakan bahasa Indonesia yang baik, jelas, baku, dan mudah dipahami.
-5. Setiap TP harus dimulai dengan kata kerja operasional yang terukur dan memuat SATU kemampuan/kompetensi yang jelas (contoh: "Mengidentifikasi...", "Menjelaskan...", "Menyebutkan...", "Membandingkan...", "Menerapkan...", "Menunjukkan...").
+5. Setiap TP WAJIB diawali huruf kecil (bukan huruf kapital) dan dimulai dengan kata kerja operasional yang terukur serta memuat SATU kemampuan/kompetensi yang jelas (contoh: "mengidentifikasi...", "menjelaskan...", "menyebutkan...", "membandingkan...", "menerapkan...", "menunjukkan...").
 6. Jangan membuat TP yang berulang atau bermakna sama.
 7. Pastikan setiap TP dapat dinilai melalui asesmen kelas.
 8. Jangan membuat TP yang terlalu luas atau terlalu sulit untuk tingkat kelas SD tersebut.
@@ -136,13 +136,13 @@ KETENTUAN WAJIB:
         .join('\n');
 
       const userPrompt = isMultiMaterial
-        ? `Susun tepat ${materialPairs.length} Tujuan Pembelajaran (1 Materi = 1 TP) untuk:
+        ? `Susun tepat ${materialPairs.length} Tujuan Pembelajaran (1 Materi = 1 TP, awalan huruf kecil) untuk:
 Mata Pelajaran: ${subjectName}
 Tingkat/Kelas: ${gradeLevel || 'Kelas 4 SD'}
 
 Daftar BAB dan Materi:
 ${materialsListText}${existingContext}`
-        : `Susun alternatif Tujuan Pembelajaran (TP) untuk:
+        : `Susun alternatif Tujuan Pembelajaran (TP, awalan huruf kecil) untuk:
 Mata Pelajaran: ${subjectName}
 Tingkat/Kelas: ${gradeLevel || 'Kelas 4 SD'}
 BAB: ${materialPairs[0].bab}
@@ -176,7 +176,7 @@ Materi: ${materialPairs[0].materi}${existingContext}`;
                     deskripsi: {
                       type: Type.STRING,
                       description:
-                        'Kalimat Tujuan Pembelajaran tunggal yang dimulai dengan kata kerja operasional.',
+                        'Kalimat Tujuan Pembelajaran tunggal yang diawali huruf kecil dan dimulai dengan kata kerja operasional.',
                     },
                   },
                   required: ['bab', 'materi', 'deskripsi'],
@@ -205,12 +205,16 @@ Materi: ${materialPairs[0].materi}${existingContext}`;
       const suggestions = (Array.isArray(parsed.tps) ? parsed.tps : [])
         .map((item, idx) => {
           const fallbackPair = materialPairs[idx] ?? materialPairs[0];
-          const deskripsi =
+          const cleanedDesc =
             typeof item?.deskripsi === 'string'
               ? item.deskripsi
                   .trim()
                   .replace(/^(TP\s*\d+[\.\:\-\s]*|\d+[\.\)]\s*)/i, '')
                   .trim()
+              : '';
+          const deskripsi =
+            cleanedDesc.length > 0
+              ? cleanedDesc.charAt(0).toLowerCase() + cleanedDesc.slice(1)
               : '';
           const bab =
             isMultiMaterial && fallbackPair

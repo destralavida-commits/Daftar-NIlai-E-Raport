@@ -772,3 +772,109 @@ export function downloadERaporExcel(params: {
   const safeSubject = subject.name.replace(/\s+/g, '_');
   XLSX.writeFile(wb, `Format_Impor_eRapor_${safeClass}_${safeSubject}.xlsx`);
 }
+
+function makeUniqueSheetName(rawName: string, usedNames: Set<string>): string {
+  const cleaned =
+    rawName.replace(/[:\\/?*[\]]/g, ' ').replace(/\s+/g, ' ').trim() || 'Mapel';
+  let candidate = cleaned.slice(0, 31).trim();
+  if (!usedNames.has(candidate.toLowerCase())) {
+    usedNames.add(candidate.toLowerCase());
+    return candidate;
+  }
+  let counter = 2;
+  while (true) {
+    const suffix = ` (${counter})`;
+    const baseLen = Math.max(1, 31 - suffix.length);
+    candidate = `${cleaned.slice(0, baseLen).trim()}${suffix}`;
+    if (!usedNames.has(candidate.toLowerCase())) {
+      usedNames.add(candidate.toLowerCase());
+      return candidate;
+    }
+    counter++;
+  }
+}
+
+export function downloadMasterTpExcel(params: {
+  school: SchoolProfile;
+  academicYearLabel: string;
+  semesterName: string;
+  semesterId: string;
+  classroom: Classroom;
+  subjectsToExport: Subject[];
+  allTps: MasterTP[];
+  mode: 'single' | 'all';
+}) {
+  const {
+    school,
+    academicYearLabel,
+    semesterName,
+    semesterId,
+    classroom,
+    subjectsToExport,
+    allTps,
+    mode,
+  } = params;
+
+  if (subjectsToExport.length === 0) return;
+
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set<string>();
+
+  for (const sub of subjectsToExport) {
+    const tpsForSub = allTps
+      .filter(
+        (t) =>
+          t.classId === classroom.id &&
+          t.subjectId === sub.id &&
+          t.semesterId === semesterId
+      )
+      .sort((a, b) => a.order - b.order);
+
+    const rows: Array<Array<string | number>> = [
+      ['DAFTAR MASTER TUJUAN PEMBELAJARAN (TP)'],
+      [
+        `Sekolah: ${school.schoolName}`,
+        '',
+        `Kelas: ${classroom.name}`,
+        `Mata Pelajaran: ${sub.name}`,
+      ],
+      [
+        `Guru: ${school.teacherName}`,
+        '',
+        `Tahun Ajaran: ${academicYearLabel}`,
+        `Semester: ${semesterName}`,
+      ],
+      [],
+      ['NO', 'KODE TP', 'BAB', 'MATERI', 'DESKRIPSI TUJUAN PEMBELAJARAN'],
+    ];
+
+    if (tpsForSub.length === 0) {
+      rows.push(['', '', '', '', 'Belum ada Tujuan Pembelajaran untuk mata pelajaran ini.']);
+    } else {
+      tpsForSub.forEach((tp, idx) => {
+        rows.push([idx + 1, tp.code, tp.bab || '-', tp.materi || '-', tp.deskripsi]);
+      });
+    }
+
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 6 },
+      { wch: 12 },
+      { wch: 28 },
+      { wch: 32 },
+      { wch: 64 },
+    ];
+
+    const sheetName = makeUniqueSheetName(sub.name, usedSheetNames);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  }
+
+  const safeClass = classroom.name.replace(/\s+/g, '_');
+  if (mode === 'single' && subjectsToExport[0]) {
+    const safeSubject = subjectsToExport[0].name.replace(/\s+/g, '_');
+    XLSX.writeFile(wb, `Master_TP_${safeClass}_${safeSubject}.xlsx`);
+  } else {
+    XLSX.writeFile(wb, `Master_TP_Semua_Mapel_${safeClass}.xlsx`);
+  }
+}
+

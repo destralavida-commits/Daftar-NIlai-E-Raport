@@ -10,7 +10,11 @@ import {
 import { useAppData } from '../context/AppDataContext';
 import type { AppBackupData } from '../types';
 import { analyzeClassTpSummary, analyzeStudentGrades } from '../utils/calculations';
-import { downloadAnalysisReportExcel, downloadERaporExcel } from '../utils/excel';
+import {
+  downloadAnalysisReportExcel,
+  downloadERaporExcel,
+  downloadMasterTpExcel,
+} from '../utils/excel';
 import { ConfirmDialog } from './ConfirmDialog';
 
 export const ExportReportsView: React.FC = () => {
@@ -310,6 +314,76 @@ export const ExportReportsView: React.FC = () => {
           >
             <Download className="h-4 w-4" />
             Unduh Format Impor e-Rapor (.xlsx)
+          </button>
+        </div>
+      </section>
+
+      {/* Card 3: Ekspor Daftar Master TP (Per Mapel atau Semua Mapel Multi-Sheet) */}
+      <section className="rounded-2xl bg-white border border-slate-200 p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600">
+            <FileSpreadsheet className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">
+              3. Daftar Master Tujuan Pembelajaran (.xlsx)
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Unduh daftar TP untuk mata pelajaran yang dipilih atau gabungkan seluruh mata pelajaran di {activeClass?.name ?? 'kelas aktif'} ke dalam 1 file Excel dengan sheet terpisah per mapel.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={!activeClass || !activeSubject || activeTps.length === 0}
+            onClick={() =>
+              activeClass &&
+              activeSubject &&
+              downloadMasterTpExcel({
+                school: schoolProfile,
+                academicYearLabel: activeAcademicYear?.label ?? '',
+                semesterName: activeSemester?.name ?? '',
+                semesterId: activeSemesterId,
+                classroom: activeClass,
+                subjectsToExport: [activeSubject],
+                allTps: masterTps,
+                mode: 'single',
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            <Download className="h-4 w-4 text-violet-600" />
+            Unduh TP Mapel Ini (.xlsx)
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              !activeClass ||
+              subjectsInClass.length === 0 ||
+              !masterTps.some(
+                (t) => t.classId === activeClassId && t.semesterId === activeSemesterId
+              )
+            }
+            onClick={() =>
+              activeClass &&
+              downloadMasterTpExcel({
+                school: schoolProfile,
+                academicYearLabel: activeAcademicYear?.label ?? '',
+                semesterName: activeSemester?.name ?? '',
+                semesterId: activeSemesterId,
+                classroom: activeClass,
+                subjectsToExport: subjectsInClass,
+                allTps: masterTps,
+                mode: 'all',
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            <Download className="h-4 w-4" />
+            Unduh TP Semua Mapel (Multi-Sheet)
           </button>
         </div>
       </section>

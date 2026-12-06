@@ -5,6 +5,7 @@ import {
   ArrowUp,
   BookOpenCheck,
   CheckCircle2,
+  Download,
   Edit2,
   Loader2,
   Plus,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAppData } from '../context/AppDataContext';
 import type { MasterTP } from '../types';
+import { downloadMasterTpExcel } from '../utils/excel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { VoiceInputButton } from './VoiceInputButton';
 
@@ -43,6 +45,9 @@ function normalizeDesc(text: string): string {
 
 export const MasterTpView: React.FC = () => {
   const {
+    schoolProfile,
+    academicYears,
+    semesters,
     classes,
     subjects,
     masterTps,
@@ -59,6 +64,15 @@ export const MasterTpView: React.FC = () => {
     reorderMasterTp,
     deleteMasterTp,
   } = useAppData();
+
+  const activeAcademicYear = useMemo(
+    () => academicYears.find((y) => y.id === activeAcademicYearId),
+    [academicYears, activeAcademicYearId]
+  );
+  const activeSemester = useMemo(
+    () => semesters.find((s) => s.id === activeSemesterId),
+    [semesters, activeSemesterId]
+  );
 
   // AI Form State: Dynamic BAB list where each BAB has multiple Materi
   const [chapterDrafts, setChapterDrafts] = useState<ChapterDraft[]>([
@@ -404,15 +418,69 @@ export const MasterTpView: React.FC = () => {
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={!activeClass || !activeSubject}
-          onClick={openAddManual}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap self-start md:self-end"
-        >
-          <Plus className="h-4 w-4 text-emerald-600" />
-          Tambah TP Manual
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-end">
+          <button
+            type="button"
+            disabled={!activeClass || !activeSubject || activeTps.length === 0}
+            onClick={() =>
+              activeClass &&
+              activeSubject &&
+              downloadMasterTpExcel({
+                school: schoolProfile,
+                academicYearLabel: activeAcademicYear?.label ?? '',
+                semesterName: activeSemester?.name ?? '',
+                semesterId: activeSemesterId,
+                classroom: activeClass,
+                subjectsToExport: [activeSubject],
+                allTps: masterTps,
+                mode: 'single',
+              })
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 text-blue-600" />
+            Unduh TP Mapel Ini
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              !activeClass ||
+              subjectsInClass.length === 0 ||
+              !masterTps.some(
+                (t) => t.classId === activeClassId && t.semesterId === activeSemesterId
+              )
+            }
+            onClick={() =>
+              activeClass &&
+              downloadMasterTpExcel({
+                school: schoolProfile,
+                academicYearLabel: activeAcademicYear?.label ?? '',
+                semesterName: activeSemester?.name ?? '',
+                semesterId: activeSemesterId,
+                classroom: activeClass,
+                subjectsToExport: subjectsInClass,
+                allTps: masterTps,
+                mode: 'all',
+              })
+            }
+            title="Mengunduh 1 file Excel dengan sheet berbeda untuk setiap mata pelajaran"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-600" />
+            Unduh TP Semua Mapel
+          </button>
+
+          <button
+            type="button"
+            disabled={!activeClass || !activeSubject}
+            onClick={openAddManual}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            Tambah TP Manual
+          </button>
+        </div>
       </div>
 
       {!activeClass || !activeSubject ? (
@@ -943,7 +1011,7 @@ export const MasterTpView: React.FC = () => {
                 required
                 value={tpDescInput}
                 onChange={(e) => setTpDescInput(e.target.value)}
-                placeholder="Contoh: Mengidentifikasi keberagaman suku bangsa di Indonesia."
+                placeholder="Contoh: mengidentifikasi keberagaman suku bangsa di Indonesia."
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
               />
             </div>
