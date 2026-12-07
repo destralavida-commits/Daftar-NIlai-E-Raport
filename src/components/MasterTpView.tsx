@@ -153,21 +153,62 @@ export const MasterTpView: React.FC = () => {
     setModalAiItems([]);
 
     try {
-      const response = await fetch('/api/generate-tp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subjectName: activeSubject.name,
-          gradeLevel: `Kelas ${activeClass.gradeLevel} SD`,
-          chapter: bab,
-          material: materi,
-          existingTps: activeTps.slice(-10).map((t) => t.deskripsi.slice(0, 100)),
-        }),
+      const payload = JSON.stringify({
+        subjectName: activeSubject.name,
+        gradeLevel: `Kelas ${activeClass.gradeLevel} SD`,
+        chapter: bab,
+        material: materi,
+        existingTps: activeTps.slice(-10).map((t) => t.deskripsi.slice(0, 100)),
       });
 
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal menghasilkan TP dari AI.');
+      let data: { suggestions?: Array<{ deskripsi?: string }>; error?: string } = {};
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const response = await fetch('/api/generate-tp', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: payload,
+        });
+
+        const rawBody = await response.text();
+        let parsedBody: { suggestions?: Array<{ deskripsi?: string }>; error?: string } | null =
+          null;
+        if (rawBody.trim()) {
+          try {
+            parsedBody = JSON.parse(rawBody) as {
+              suggestions?: Array<{ deskripsi?: string }>;
+              error?: string;
+            };
+          } catch {
+            parsedBody = null;
+          }
+        }
+
+        if (parsedBody !== null) {
+          if (!response.ok) {
+            if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 350));
+              continue;
+            }
+            throw new Error(parsedBody.error || 'Gagal menghasilkan TP dari AI.');
+          }
+          data = parsedBody;
+          break;
+        }
+
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+
+        throw new Error(
+          response.ok
+            ? 'Respon server tidak sesuai format JSON. Silakan klik Buat dengan AI lagi.'
+            : `Layanan AI sedang sibuk (HTTP ${response.status}). Silakan coba lagi.`
+        );
       }
 
       const list: string[] = (Array.isArray(data.suggestions) ? data.suggestions : [])

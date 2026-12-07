@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
-import type { Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
@@ -45,6 +45,54 @@ interface GenerateTpBody {
 function sanitizeText(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, maxLen);
+}
+
+function parseModelJson(rawText: string): { tps?: unknown[] } | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  const withoutFence = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const tryParse = (candidate: string): { tps?: unknown[] } | null => {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      if (Array.isArray(parsed)) {
+        return { tps: parsed };
+      }
+      if (parsed && typeof parsed === 'object') {
+        return parsed as { tps?: unknown[] };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = tryParse(withoutFence);
+  if (direct) return direct;
+
+  const firstBrace = withoutFence.indexOf('{');
+  const lastBrace = withoutFence.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const objSlice = tryParse(withoutFence.slice(firstBrace, lastBrace + 1));
+    if (objSlice) return objSlice;
+  }
+
+  const firstBracket = withoutFence.indexOf('[');
+  const lastBracket = withoutFence.lastIndexOf(']');
+  if (firstBracket !== -1 && lastBracket > firstBracket) {
+    const arrSlice = tryParse(withoutFence.slice(firstBracket, lastBracket + 1));
+    if (arrSlice) return arrSlice;
+  }
+
+  return null;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function startServer() {
@@ -119,35 +167,54 @@ async function startServer() {
         ? `Mapel: ${subjectName} (${gradeLevel || 'Kelas 4 SD'})\n${materialPairs.map((pair, idx) => `${idx + 1}. ${pair.bab} - ${pair.materi}`).join('\n')}${existingContext}`
         : `Mapel: ${subjectName} (${gradeLevel || 'Kelas 4 SD'})\nBAB: ${materialPairs[0].bab}\nMateri: ${materialPairs[0].materi}${existingContext}`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents: userPrompt,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              tps: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.STRING,
+      let parsed: { tps?: unknown[] } | null = null;
+      let lastErr: unknown = null;
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const response = await ai.models.generateContent({
+            model: 'gemini-3.1-flash-lite',
+            contents: userPrompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  tps: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.STRING,
+                    },
+                  },
                 },
+                required: ['tps'],
               },
             },
-            required: ['tps'],
-          },
-        },
-      });
+          });
 
-      const rawText = (response.text ?? '{}').trim();
-      let parsed: { tps?: unknown[] } = {};
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
+          const rawText = response.text ?? '';
+          parsed = parseModelJson(rawText);
+          if (parsed && Array.isArray(parsed.tps) && parsed.tps.length > 0) {
+            break;
+          }
+          lastErr = new Error('Format respon AI belum lengkap.');
+        } catch (err) {
+          lastErr = err;
+        }
+
+        if (attempt === 0) {
+          await sleep(250);
+        }
+      }
+
+      if (!parsed) {
+        if (lastErr instanceof Error) {
+          console.error('Error parsing/generating TP:', lastErr.message);
+        }
         res.status(502).json({
-          error: 'Respon AI tidak dapat diproses. Silakan coba generate ulang.',
+          error: 'Respon AI tidak dapat diproses sementara ini. Silakan klik Buat dengan AI lagi.',
         });
         return;
       }
@@ -181,13 +248,31 @@ async function startServer() {
 
       res.json({ suggestions });
     } catch (error) {
-      const message =
+      const rawMessage =
         error instanceof Error ? error.message : 'Terjadi kesalahan saat menghubungi layanan AI.';
-      console.error('Error in /api/generate-tp:', message);
+      console.error('Error in /api/generate-tp:', rawMessage);
+      const isJsonOrTokenSyntaxError =
+        /unexpected token|not valid json|json\.parse|syntaxerror/i.test(rawMessage);
       res.status(500).json({
-        error: `Gagal menghasilkan TP: ${message}`,
+        error: isJsonOrTokenSyntaxError
+          ? 'Koneksi ke layanan AI terganggu sementara. Silakan coba lagi.'
+          : `Gagal menghasilkan TP: ${rawMessage}`,
       });
     }
+  });
+
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/')) {
+      const message = err instanceof Error ? err.message : 'Permintaan tidak valid.';
+      console.error('API middleware error:', message);
+      res.status(400).json({ error: 'Format data permintaan ke server tidak valid.' });
+      return;
+    }
+    next(err);
   });
 
   if (process.env.NODE_ENV !== 'production') {
