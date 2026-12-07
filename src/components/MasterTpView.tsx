@@ -161,11 +161,36 @@ export const MasterTpView: React.FC = () => {
         existingTps: activeTps.slice(-10).map((t) => t.deskripsi.slice(0, 100)),
       });
 
-      let data: { suggestions?: Array<{ deskripsi?: string }>; error?: string } = {};
+      const extractErrorMessage = (body: unknown, status: number): string => {
+        if (body && typeof body === 'object') {
+          const obj = body as Record<string, unknown>;
+          if (typeof obj.error === 'string' && obj.error.trim()) {
+            return obj.error.trim();
+          }
+          if (obj.error && typeof obj.error === 'object') {
+            const inner = obj.error as Record<string, unknown>;
+            if (typeof inner.message === 'string' && inner.message.trim()) {
+              return inner.code ? `(${String(inner.code)}) ${inner.message}` : inner.message;
+            }
+            try {
+              return JSON.stringify(inner);
+            } catch {
+              return `Gagal menghasilkan TP dari AI (HTTP ${status}).`;
+            }
+          }
+          if (typeof obj.message === 'string' && obj.message.trim()) {
+            return obj.message.trim();
+          }
+        }
+        return `Gagal menghasilkan TP dari AI (HTTP ${status}).`;
+      };
+
+      let data: { suggestions?: Array<{ deskripsi?: string }> } = {};
 
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const response = await fetch('/api/generate-tp', {
           method: 'POST',
+          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
@@ -174,28 +199,27 @@ export const MasterTpView: React.FC = () => {
         });
 
         const rawBody = await response.text();
-        let parsedBody: { suggestions?: Array<{ deskripsi?: string }>; error?: string } | null =
-          null;
+        let parsedBody: unknown = null;
         if (rawBody.trim()) {
           try {
-            parsedBody = JSON.parse(rawBody) as {
-              suggestions?: Array<{ deskripsi?: string }>;
-              error?: string;
-            };
+            parsedBody = JSON.parse(rawBody);
           } catch {
             parsedBody = null;
           }
         }
 
-        if (parsedBody !== null) {
+        if (parsedBody !== null && typeof parsedBody === 'object') {
           if (!response.ok) {
-            if ((response.status === 502 || response.status === 503 || response.status === 504) && attempt === 0) {
+            if (
+              (response.status === 502 || response.status === 503 || response.status === 504) &&
+              attempt === 0
+            ) {
               await new Promise((resolve) => setTimeout(resolve, 350));
               continue;
             }
-            throw new Error(parsedBody.error || 'Gagal menghasilkan TP dari AI.');
+            throw new Error(extractErrorMessage(parsedBody, response.status));
           }
-          data = parsedBody;
+          data = parsedBody as { suggestions?: Array<{ deskripsi?: string }> };
           break;
         }
 

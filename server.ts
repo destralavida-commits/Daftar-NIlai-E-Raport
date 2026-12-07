@@ -101,7 +101,7 @@ async function startServer() {
 
   app.post('/api/generate-tp', async (req: Request, res: Response) => {
     try {
-      const apiKey = process.env.GEMINI_API_KEY;
+      const apiKey = process.env.GEMINI_API_KEY?.trim();
       if (!apiKey) {
         res.status(500).json({
           error:
@@ -170,14 +170,20 @@ async function startServer() {
       let parsed: { tps?: unknown[] } | null = null;
       let lastErr: unknown = null;
 
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      const attempts: Array<{ model: string; thinkingLevel: ThinkingLevel }> = [
+        { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+        { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+      ];
+
+      for (let attempt = 0; attempt < attempts.length; attempt += 1) {
+        const { model, thinkingLevel } = attempts[attempt];
         try {
           const response = await ai.models.generateContent({
-            model: 'gemini-3.1-flash-lite',
+            model,
             contents: userPrompt,
             config: {
               systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              thinkingConfig: { thinkingLevel },
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -202,19 +208,22 @@ async function startServer() {
           lastErr = new Error('Format respon AI belum lengkap.');
         } catch (err) {
           lastErr = err;
+          console.error(`Attempt ${attempt + 1} (${model}) error:`, err instanceof Error ? err.message : err);
         }
 
         if (attempt === 0) {
-          await sleep(250);
+          await sleep(200);
         }
       }
 
       if (!parsed) {
-        if (lastErr instanceof Error) {
-          console.error('Error parsing/generating TP:', lastErr.message);
-        }
+        const reason =
+          lastErr instanceof Error ? lastErr.message : 'Respon AI tidak dapat diproses.';
+        const isSyntax = /unexpected token|not valid json|json\.parse|syntaxerror/i.test(reason);
         res.status(502).json({
-          error: 'Respon AI tidak dapat diproses sementara ini. Silakan klik Buat dengan AI lagi.',
+          error: isSyntax
+            ? 'Respon AI terpotong sementara. Silakan klik Buat dengan AI lagi.'
+            : `Gagal menghasilkan TP: ${reason}`,
         });
         return;
       }
