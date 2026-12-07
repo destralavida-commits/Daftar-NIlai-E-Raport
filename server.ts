@@ -3,12 +3,30 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedApiKey: string | undefined;
+
+function getAiClient(apiKey: string): GoogleGenAI {
+  if (!cachedAiClient || cachedApiKey !== apiKey) {
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    cachedApiKey = apiKey;
+  }
+  return cachedAiClient;
+}
 
 interface ChapterInput {
   bab?: unknown;
@@ -82,104 +100,39 @@ async function startServer() {
       const existingTps: string[] = Array.isArray(body.existingTps)
         ? body.existingTps
             .filter((item): item is string => typeof item === 'string')
-            .map((item) => item.trim().slice(0, 250))
+            .map((item) => item.trim().slice(0, 100))
             .filter(Boolean)
-            .slice(0, 50)
+            .slice(-10)
         : [];
 
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
+      const ai = getAiClient(apiKey);
       const isMultiMaterial = materialPairs.length > 1;
 
       const systemInstruction = isMultiMaterial
-        ? `Anda adalah ahli kurikulum dan perancang pembelajaran Sekolah Dasar (SD) Indonesia (Kurikulum Merdeka).
-Tugas Anda adalah menyusun Tujuan Pembelajaran (TP) yang ringkas, terukur, dan siap dinilai menggunakan asesmen sumatif berdasarkan daftar BAB dan Materi yang diberikan guru.
-
-KETENTUAN WAJIB:
-1. Buatlah TEPAT 1 Tujuan Pembelajaran untuk setiap materi yang diberikan (1 Materi = 1 TP), secara berurutan, sehingga total menghasilkan ${materialPairs.length} TP.
-2. Sertakan field "bab" dan "materi" yang sama persis dengan input pada masing-masing TP.
-3. Sesuaikan dengan Mata Pelajaran dan Tingkat Kelas SD yang diberikan.
-4. Gunakan bahasa Indonesia yang baik, jelas, baku, dan mudah dipahami.
-5. Setiap TP WAJIB diawali huruf kecil (bukan huruf kapital) dan dimulai dengan kata kerja operasional yang terukur serta memuat SATU kemampuan/kompetensi yang jelas (contoh: "mengidentifikasi...", "menjelaskan...", "menyebutkan...", "membandingkan...", "menerapkan...", "menunjukkan...").
-6. Hindari kalimat TP yang berulang atau terlalu sulit untuk tingkat kelas SD tersebut.
-7. Akhiri kalimat TP dengan tanda titik (.), jangan sertakan nomor urut atau kode "TP 1" di dalam teks deskripsi.`
-        : `Anda adalah ahli kurikulum dan perancang pembelajaran Sekolah Dasar (SD) Indonesia (Kurikulum Merdeka).
-Tugas Anda adalah menyusun alternatif Tujuan Pembelajaran (TP) yang ringkas, terukur, dan siap dinilai menggunakan asesmen sumatif.
-
-KETENTUAN WAJIB:
-1. Hasilkan maksimal 8 alternatif Tujuan Pembelajaran (tidak harus selalu 8 jika materi hanya mencakup 3-6 tujuan yang relevan).
-2. Sesuaikan dengan Mata Pelajaran dan Tingkat Kelas SD yang diberikan.
-3. Sesuaikan secara tepat dengan BAB dan Materi yang dimasukkan guru.
-4. Gunakan bahasa Indonesia yang baik, jelas, baku, dan mudah dipahami.
-5. Setiap TP WAJIB diawali huruf kecil (bukan huruf kapital) dan dimulai dengan kata kerja operasional yang terukur serta memuat SATU kemampuan/kompetensi yang jelas (contoh: "mengidentifikasi...", "menjelaskan...", "menyebutkan...", "membandingkan...", "menerapkan...", "menunjukkan...").
-6. Jangan membuat TP yang berulang atau bermakna sama.
-7. Pastikan setiap TP dapat dinilai melalui asesmen kelas.
-8. Jangan membuat TP yang terlalu luas atau terlalu sulit untuk tingkat kelas SD tersebut.
-9. Akhiri kalimat TP dengan tanda titik (.), jangan sertakan nomor urut atau kode "TP 1" di dalam teks deskripsi.`;
+        ? `Buat tepat ${materialPairs.length} kalimat TP SD Kurikulum Merdeka berurutan (1 materi = 1 TP). Bahasa baku, awali huruf kecil + kata kerja operasional, 1 kompetensi terukur, akhiri titik (.), tanpa nomor/kode.`
+        : `Buat 4-5 alternatif kalimat TP SD Kurikulum Merdeka yang berbeda dan terukur. Bahasa baku, awali huruf kecil + kata kerja operasional, 1 kompetensi, akhiri titik (.), tanpa nomor/kode.`;
 
       const existingContext =
-        existingTps.length > 0
-          ? `\nTP yang sudah tersimpan di Master TP (hindari duplikasi makna):\n${existingTps
-              .map((tp, idx) => `- ${idx + 1}. ${tp}`)
-              .join('\n')}`
-          : '';
-
-      const materialsListText = materialPairs
-        .map((pair, idx) => `${idx + 1}. BAB: ${pair.bab} | Materi: ${pair.materi}`)
-        .join('\n');
+        existingTps.length > 0 ? `\nHindari duplikasi: ${existingTps.join('; ')}` : '';
 
       const userPrompt = isMultiMaterial
-        ? `Susun tepat ${materialPairs.length} Tujuan Pembelajaran (1 Materi = 1 TP, awalan huruf kecil) untuk:
-Mata Pelajaran: ${subjectName}
-Tingkat/Kelas: ${gradeLevel || 'Kelas 4 SD'}
-
-Daftar BAB dan Materi:
-${materialsListText}${existingContext}`
-        : `Susun alternatif Tujuan Pembelajaran (TP, awalan huruf kecil) untuk:
-Mata Pelajaran: ${subjectName}
-Tingkat/Kelas: ${gradeLevel || 'Kelas 4 SD'}
-BAB: ${materialPairs[0].bab}
-Materi: ${materialPairs[0].materi}${existingContext}`;
+        ? `Mapel: ${subjectName} (${gradeLevel || 'Kelas 4 SD'})\n${materialPairs.map((pair, idx) => `${idx + 1}. ${pair.bab} - ${pair.materi}`).join('\n')}${existingContext}`
+        : `Mapel: ${subjectName} (${gradeLevel || 'Kelas 4 SD'})\nBAB: ${materialPairs[0].bab}\nMateri: ${materialPairs[0].materi}${existingContext}`;
 
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.1-flash-lite',
         contents: userPrompt,
         config: {
           systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
             properties: {
               tps: {
                 type: Type.ARRAY,
-                description: isMultiMaterial
-                  ? `Daftar tepat ${materialPairs.length} Tujuan Pembelajaran, satu untuk setiap materi.`
-                  : 'Daftar rekomendasi Tujuan Pembelajaran (maksimal 8 item).',
                 items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    bab: {
-                      type: Type.STRING,
-                      description: 'Nama BAB yang sesuai dengan materi.',
-                    },
-                    materi: {
-                      type: Type.STRING,
-                      description: 'Nama materi yang sesuai.',
-                    },
-                    deskripsi: {
-                      type: Type.STRING,
-                      description:
-                        'Kalimat Tujuan Pembelajaran tunggal yang diawali huruf kecil dan dimulai dengan kata kerja operasional.',
-                    },
-                  },
-                  required: ['bab', 'materi', 'deskripsi'],
+                  type: Type.STRING,
                 },
               },
             },
@@ -189,9 +142,7 @@ Materi: ${materialPairs[0].materi}${existingContext}`;
       });
 
       const rawText = (response.text ?? '{}').trim();
-      let parsed: {
-        tps?: Array<{ bab?: string; materi?: string; deskripsi?: string }>;
-      } = {};
+      let parsed: { tps?: unknown[] } = {};
       try {
         parsed = JSON.parse(rawText);
       } catch {
@@ -203,32 +154,27 @@ Materi: ${materialPairs[0].materi}${existingContext}`;
 
       const maxItems = isMultiMaterial ? materialPairs.length : 8;
       const suggestions = (Array.isArray(parsed.tps) ? parsed.tps : [])
-        .map((item, idx) => {
+        .map((rawItem, idx) => {
           const fallbackPair = materialPairs[idx] ?? materialPairs[0];
-          const cleanedDesc =
-            typeof item?.deskripsi === 'string'
-              ? item.deskripsi
-                  .trim()
-                  .replace(/^(TP\s*\d+[\.\:\-\s]*|\d+[\.\)]\s*)/i, '')
-                  .trim()
-              : '';
+          const textVal =
+            typeof rawItem === 'string'
+              ? rawItem
+              : rawItem && typeof rawItem === 'object' && 'deskripsi' in rawItem
+                ? String((rawItem as { deskripsi?: unknown }).deskripsi ?? '')
+                : '';
+          const cleanedDesc = textVal
+            .trim()
+            .replace(/^(TP\s*\d+[\.\:\-\s]*|\d+[\.\)]\s*)/i, '')
+            .trim();
           const deskripsi =
             cleanedDesc.length > 0
               ? cleanedDesc.charAt(0).toLowerCase() + cleanedDesc.slice(1)
               : '';
-          const bab =
-            isMultiMaterial && fallbackPair
-              ? fallbackPair.bab
-              : typeof item?.bab === 'string' && item.bab.trim()
-              ? item.bab.trim()
-              : fallbackPair.bab;
-          const materi =
-            isMultiMaterial && fallbackPair
-              ? fallbackPair.materi
-              : typeof item?.materi === 'string' && item.materi.trim()
-              ? item.materi.trim()
-              : fallbackPair.materi;
-          return { bab, materi, deskripsi };
+          return {
+            bab: fallbackPair.bab,
+            materi: fallbackPair.materi,
+            deskripsi,
+          };
         })
         .filter((item) => item.deskripsi.length > 5)
         .slice(0, maxItems);

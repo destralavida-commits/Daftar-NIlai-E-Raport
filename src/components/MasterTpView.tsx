@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertCircle,
   ArrowDown,
   ArrowUp,
   BookOpenCheck,
@@ -9,7 +8,6 @@ import {
   Edit2,
   Loader2,
   Plus,
-  RefreshCw,
   Sparkles,
   Trash2,
   X,
@@ -20,23 +18,11 @@ import { downloadMasterTpExcel } from '../utils/excel';
 import { ConfirmDialog } from './ConfirmDialog';
 import { VoiceInputButton } from './VoiceInputButton';
 
-interface AiSuggestionItem {
+interface ModalAiItem {
   key: string;
+  text: string;
   selected: boolean;
-  bab: string;
-  materi: string;
-  deskripsi: string;
   isDuplicate: boolean;
-}
-
-interface ChapterDraft {
-  id: string;
-  bab: string;
-  materials: Array<{ id: string; text: string }>;
-}
-
-function makeDraftId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function normalizeDesc(text: string): string {
@@ -74,27 +60,19 @@ export const MasterTpView: React.FC = () => {
     [semesters, activeSemesterId]
   );
 
-  // AI Form State: Dynamic BAB list where each BAB has multiple Materi
-  const [chapterDrafts, setChapterDrafts] = useState<ChapterDraft[]>([
-    {
-      id: 'bab_init_1',
-      bab: '',
-      materials: [{ id: 'mat_init_1', text: '' }],
-    },
-  ]);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState('');
   const [voiceError, setVoiceError] = useState('');
-  const [aiSuggestions, setAiSuggestions] = useState<AiSuggestionItem[]>([]);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
 
-  // Manual TP modal
+  // Manual TP modal + inline AI helper
   const [manualModalOpen, setManualModalOpen] = useState(false);
   const [editingTp, setEditingTp] = useState<MasterTP | null>(null);
   const [tpCodeInput, setTpCodeInput] = useState('');
   const [tpBabInput, setTpBabInput] = useState('');
   const [tpMateriInput, setTpMateriInput] = useState('');
   const [tpDescInput, setTpDescInput] = useState('');
+  const [modalAiLoading, setModalAiLoading] = useState(false);
+  const [modalAiError, setModalAiError] = useState('');
+  const [modalAiItems, setModalAiItems] = useState<ModalAiItem[]>([]);
 
   // Delete confirm
   const [confirmState, setConfirmState] = useState<{
@@ -139,186 +117,14 @@ export const MasterTpView: React.FC = () => {
     [activeTps]
   );
 
-  const addChapterDraft = () => {
-    setChapterDrafts((prev) => [
-      ...prev,
-      {
-        id: makeDraftId('bab'),
-        bab: '',
-        materials: [{ id: makeDraftId('mat'), text: '' }],
-      },
-    ]);
-  };
-
-  const removeChapterDraft = (chapterId: string) => {
-    setChapterDrafts((prev) => (prev.length > 1 ? prev.filter((c) => c.id !== chapterId) : prev));
-  };
-
-  const updateChapterName = (chapterId: string, bab: string) => {
-    setChapterDrafts((prev) =>
-      prev.map((c) => (c.id === chapterId ? { ...c, bab } : c))
-    );
-  };
-
-  const addMaterialToChapter = (chapterId: string) => {
-    setChapterDrafts((prev) =>
-      prev.map((c) =>
-        c.id === chapterId
-          ? { ...c, materials: [...c.materials, { id: makeDraftId('mat'), text: '' }] }
-          : c
-      )
-    );
-  };
-
-  const updateMaterialInChapter = (chapterId: string, materialId: string, text: string) => {
-    setChapterDrafts((prev) =>
-      prev.map((c) =>
-        c.id === chapterId
-          ? {
-              ...c,
-              materials: c.materials.map((m) => (m.id === materialId ? { ...m, text } : m)),
-            }
-          : c
-      )
-    );
-  };
-
-  const removeMaterialFromChapter = (chapterId: string, materialId: string) => {
-    setChapterDrafts((prev) =>
-      prev.map((c) =>
-        c.id === chapterId && c.materials.length > 1
-          ? { ...c, materials: c.materials.filter((m) => m.id !== materialId) }
-          : c
-      )
-    );
-  };
-
-  const filledStats = useMemo(() => {
-    let validBabs = 0;
-    let validMaterials = 0;
-    for (const ch of chapterDrafts) {
-      const hasBab = ch.bab.trim().length > 0;
-      const nonEmptyMats = ch.materials.filter((m) => m.text.trim().length > 0);
-      if (hasBab && nonEmptyMats.length > 0) {
-        validBabs++;
-        validMaterials += nonEmptyMats.length;
-      }
-    }
-    return { validBabs, validMaterials };
-  }, [chapterDrafts]);
-
-  const handleGenerateTp = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!activeClass || !activeSubject) return;
-
-    const preparedChapters = chapterDrafts
-      .map((ch) => ({
-        bab: ch.bab.trim(),
-        materials: ch.materials.map((m) => m.text.trim()).filter(Boolean),
-      }))
-      .filter((ch) => ch.bab.length > 0 && ch.materials.length > 0);
-
-    if (preparedChapters.length === 0) {
-      setAiError('Mohon isi minimal satu BAB beserta Materinya terlebih dahulu.');
-      return;
-    }
-
-    setAiLoading(true);
-    setAiError('');
-    setSaveSuccessMsg('');
-
-    try {
-      const response = await fetch('/api/generate-tp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          subjectName: activeSubject.name,
-          gradeLevel: `Kelas ${activeClass.gradeLevel} SD`,
-          chapters: preparedChapters,
-          existingTps: activeTps.map((t) => t.deskripsi),
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Gagal menghasilkan rekomendasi TP.');
-      }
-
-      const rawList: Array<{ bab?: string; materi?: string; deskripsi: string }> = Array.isArray(
-        data.suggestions
-      )
-        ? data.suggestions
-        : [];
-
-      if (rawList.length === 0) {
-        throw new Error(
-          'AI tidak mengembalikan rekomendasi TP. Silakan perjelas materi dan coba lagi.'
-        );
-      }
-
-      const items: AiSuggestionItem[] = rawList.map((item, idx) => {
-        const isDup = existingNormalizedSet.has(normalizeDesc(item.deskripsi));
-        return {
-          key: `ai_${Date.now()}_${idx}`,
-          selected: !isDup,
-          bab: item.bab || preparedChapters[0].bab,
-          materi: item.materi || preparedChapters[0].materials[0],
-          deskripsi: item.deskripsi,
-          isDuplicate: isDup,
-        };
-      });
-
-      setAiSuggestions(items);
-    } catch (err) {
-      setAiError(err instanceof Error ? err.message : 'Terjadi kesalahan saat memanggil AI.');
-    } finally {
-      setAiLoading(false);
-    }
-  };
-
-  const toggleSuggestion = (key: string) => {
-    setAiSuggestions((prev) =>
-      prev.map((item) => (item.key === key ? { ...item, selected: !item.selected } : item))
-    );
-  };
-
-  const updateSuggestionText = (key: string, newText: string) => {
-    const isDup = existingNormalizedSet.has(normalizeDesc(newText));
-    setAiSuggestions((prev) =>
-      prev.map((item) =>
-        item.key === key ? { ...item, deskripsi: newText, isDuplicate: isDup } : item
-      )
-    );
-  };
-
-  const handleSaveSelectedAiTps = async () => {
-    if (!activeClass || !activeSubject) return;
-    const selected = aiSuggestions.filter((item) => item.selected && item.deskripsi.trim());
-    if (selected.length === 0) return;
-
-    await addMasterTps(
-      selected.map((s) => ({
-        bab: s.bab,
-        materi: s.materi,
-        deskripsi: s.deskripsi.trim(),
-      })),
-      activeSubject.id,
-      activeClass.id
-    );
-
-    setAiSuggestions([]);
-    setSaveSuccessMsg(
-      `${selected.length} TP terpilih berhasil disimpan ke Master TP ${activeSubject.name} dan otomatis tersedia di Input Nilai serta ekspor e-Rapor.`
-    );
-    setTimeout(() => setSaveSuccessMsg(''), 5000);
-  };
-
   const openAddManual = () => {
     setEditingTp(null);
     setTpCodeInput('');
-    setTpBabInput(chapterDrafts[0]?.bab ?? '');
-    setTpMateriInput(chapterDrafts[0]?.materials[0]?.text ?? '');
+    setTpBabInput('');
+    setTpMateriInput('');
     setTpDescInput('');
+    setModalAiError('');
+    setModalAiItems([]);
     setManualModalOpen(true);
   };
 
@@ -328,34 +134,149 @@ export const MasterTpView: React.FC = () => {
     setTpBabInput(tp.bab);
     setTpMateriInput(tp.materi);
     setTpDescInput(tp.deskripsi);
+    setModalAiError('');
+    setModalAiItems([]);
     setManualModalOpen(true);
   };
 
+  const handleGenerateTpInModal = async () => {
+    if (!activeClass || !activeSubject) return;
+    const bab = tpBabInput.trim();
+    const materi = tpMateriInput.trim();
+    if (!bab || !materi) {
+      setModalAiError('Isi BAB dan Materi terlebih dahulu agar AI dapat menyusun TP.');
+      return;
+    }
+
+    setModalAiLoading(true);
+    setModalAiError('');
+    setModalAiItems([]);
+
+    try {
+      const response = await fetch('/api/generate-tp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          subjectName: activeSubject.name,
+          gradeLevel: `Kelas ${activeClass.gradeLevel} SD`,
+          chapter: bab,
+          material: materi,
+          existingTps: activeTps.slice(-10).map((t) => t.deskripsi.slice(0, 100)),
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || 'Gagal menghasilkan TP dari AI.');
+      }
+
+      const list: string[] = (Array.isArray(data.suggestions) ? data.suggestions : [])
+        .map((item: { deskripsi?: string }) =>
+          typeof item?.deskripsi === 'string' ? item.deskripsi.trim() : ''
+        )
+        .filter(Boolean);
+
+      if (list.length === 0) {
+        throw new Error('AI tidak mengembalikan saran TP. Coba perjelas materi.');
+      }
+
+      const items: ModalAiItem[] = list.map((text, idx) => ({
+        key: `modal_ai_${Date.now()}_${idx}`,
+        text,
+        selected: editingTp ? false : idx === 0,
+        isDuplicate: existingNormalizedSet.has(normalizeDesc(text)),
+      }));
+
+      setModalAiItems(items);
+      if (editingTp) {
+        setTpDescInput(list[0]);
+      }
+    } catch (err) {
+      setModalAiError(
+        err instanceof Error ? err.message : 'Terjadi kesalahan saat menghubungi AI.'
+      );
+    } finally {
+      setModalAiLoading(false);
+    }
+  };
+
+  const toggleModalAiItem = (key: string) => {
+    setModalAiItems((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, selected: !item.selected } : item))
+    );
+  };
+
+  const updateModalAiItemText = (key: string, text: string) => {
+    setModalAiItems((prev) =>
+      prev.map((item) =>
+        item.key === key
+          ? { ...item, text, isDuplicate: existingNormalizedSet.has(normalizeDesc(text)) }
+          : item
+      )
+    );
+  };
+
+  const selectedModalAiItems = useMemo(
+    () => modalAiItems.filter((item) => item.selected && item.text.trim()),
+    [modalAiItems]
+  );
+
+  const modalBatchAddCount = useMemo(() => {
+    if (editingTp) return 1;
+    const selectedNorms = new Set(selectedModalAiItems.map((i) => i.text.trim().toLowerCase()));
+    const manualExtra =
+      tpDescInput.trim() && !selectedNorms.has(tpDescInput.trim().toLowerCase()) ? 1 : 0;
+    return selectedModalAiItems.length + manualExtra;
+  }, [editingTp, selectedModalAiItems, tpDescInput]);
+
   const handleSaveManualTp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeClass || !activeSubject || !tpDescInput.trim()) return;
+    if (!activeClass || !activeSubject) return;
 
     if (editingTp) {
+      if (!tpDescInput.trim()) return;
       await updateMasterTp(editingTp.id, {
         code: tpCodeInput.trim() || editingTp.code,
         bab: tpBabInput.trim(),
         materi: tpMateriInput.trim(),
         deskripsi: tpDescInput.trim(),
       });
-    } else {
-      await addMasterTps(
-        [
-          {
-            bab: tpBabInput.trim() || '-',
-            materi: tpMateriInput.trim() || '-',
-            deskripsi: tpDescInput.trim(),
-          },
-        ],
-        activeSubject.id,
-        activeClass.id
-      );
+      setManualModalOpen(false);
+      return;
     }
+
+    const babValue = tpBabInput.trim() || '-';
+    const materiValue = tpMateriInput.trim() || '-';
+    const toAdd: Array<{ bab: string; materi: string; deskripsi: string }> =
+      selectedModalAiItems.map((item) => ({
+        bab: babValue,
+        materi: materiValue,
+        deskripsi: item.text.trim(),
+      }));
+
+    const manualText = tpDescInput.trim();
+    if (
+      manualText &&
+      !toAdd.some((item) => item.deskripsi.toLowerCase() === manualText.toLowerCase())
+    ) {
+      toAdd.push({
+        bab: babValue,
+        materi: materiValue,
+        deskripsi: manualText,
+      });
+    }
+
+    if (toAdd.length === 0) {
+      setModalAiError('Pilih minimal 1 TP dari hasil AI atau isi deskripsi TP secara manual.');
+      return;
+    }
+
+    await addMasterTps(toAdd, activeSubject.id, activeClass.id);
     setManualModalOpen(false);
+    setSaveSuccessMsg(
+      `${toAdd.length} TP berhasil ditambahkan ke Master TP ${activeSubject.name}.`
+    );
+    setTimeout(() => setSaveSuccessMsg(''), 5000);
   };
 
   const handleRequestDeleteTp = (tp: MasterTP) => {
@@ -373,9 +294,6 @@ export const MasterTpView: React.FC = () => {
       },
     });
   };
-
-  const selectedCount = aiSuggestions.filter((s) => s.selected).length;
-  const hasDuplicateSelected = aiSuggestions.some((s) => s.selected && s.isDuplicate);
 
   return (
     <div className="space-y-6">
@@ -502,298 +420,12 @@ export const MasterTpView: React.FC = () => {
         </div>
       ) : (
         <>
-          {/* AI PEMBUAT TP OTOMATIS */}
-          <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-emerald-600" />
-                  AI Pembuat TP Otomatis
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Tambahkan BAB beserta materi-materinya untuk {activeSubject.name} (Kelas{' '}
-                  {activeClass.gradeLevel} SD). Jika mengisi lebih dari 1 materi, AI menghasilkan 1 TP untuk setiap materi secara gabungan.
-                </p>
-              </div>
-              <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums">
-                {filledStats.validMaterials > 1
-                  ? `${filledStats.validBabs} BAB · ${filledStats.validMaterials} Materi = ${filledStats.validMaterials} TP`
-                  : 'Maksimal 8 TP per proses'}
-              </span>
+          {saveSuccessMsg && (
+            <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-medium text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+              <span>{saveSuccessMsg}</span>
             </div>
-
-            <form onSubmit={handleGenerateTp} className="space-y-4">
-              <div className="space-y-3">
-                {chapterDrafts.map((chapter, chIdx) => (
-                  <div
-                    key={chapter.id}
-                    className="rounded-xl bg-slate-50/80 border border-slate-200 p-4 space-y-3"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                      <span className="text-xs font-bold text-emerald-700 w-16 shrink-0 tabular-nums">
-                        BAB {chIdx + 1}
-                      </span>
-                      <div className="flex-1 flex items-center gap-2">
-                        <input
-                          type="text"
-                          required={chIdx === 0}
-                          value={chapter.bab}
-                          onChange={(e) => updateChapterName(chapter.id, e.target.value)}
-                          placeholder={`Nama BAB ${chIdx + 1} (contoh: Keberagaman Budaya Indonesia)`}
-                          className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                        />
-                        <VoiceInputButton
-                          currentValue={chapter.bab}
-                          onTranscriptChange={(text) => updateChapterName(chapter.id, text)}
-                          onError={setVoiceError}
-                          label={`Voice typing BAB ${chIdx + 1}`}
-                        />
-                      </div>
-                      {chapterDrafts.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeChapterDraft(chapter.id)}
-                          className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:bg-rose-50 hover:text-rose-600 transition-colors self-end sm:self-center"
-                          aria-label={`Hapus BAB ${chIdx + 1}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Hapus BAB
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="sm:pl-18 space-y-2">
-                      {chapter.materials.map((mat, matIdx) => (
-                        <div key={mat.id} className="flex items-center gap-2">
-                          <span className="text-[11px] font-medium text-slate-500 w-16 shrink-0 tabular-nums">
-                            Materi {matIdx + 1}
-                          </span>
-                          <input
-                            type="text"
-                            required={chIdx === 0 && matIdx === 0}
-                            value={mat.text}
-                            onChange={(e) =>
-                              updateMaterialInChapter(chapter.id, mat.id, e.target.value)
-                            }
-                            placeholder={`Materi ${matIdx + 1} pada BAB ${chIdx + 1}`}
-                            className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none"
-                          />
-                          <VoiceInputButton
-                            currentValue={mat.text}
-                            onTranscriptChange={(text) =>
-                              updateMaterialInChapter(chapter.id, mat.id, text)
-                            }
-                            onError={setVoiceError}
-                            label={`Voice typing Materi ${matIdx + 1} BAB ${chIdx + 1}`}
-                          />
-                          {chapter.materials.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => removeMaterialFromChapter(chapter.id, mat.id)}
-                              className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 transition-colors"
-                              aria-label={`Hapus Materi ${matIdx + 1}`}
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
-
-                      <button
-                        type="button"
-                        onClick={() => addMaterialToChapter(chapter.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 transition-colors"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        Tambah Materi di BAB {chIdx + 1}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={addChapterDraft}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
-                >
-                  <Plus className="h-4 w-4 text-emerald-600" />
-                  Tambah BAB
-                </button>
-
-                <button
-                  type="submit"
-                  disabled={aiLoading}
-                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60 transition-colors whitespace-nowrap"
-                >
-                  {aiLoading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Menyusun TP...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-4 w-4" />
-                      {filledStats.validMaterials > 1
-                        ? `Generate ${filledStats.validMaterials} TP Gabungan`
-                        : 'Generate TP'}
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            {voiceError && (
-              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs text-amber-800 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
-                  <span>{voiceError}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setVoiceError('')}
-                  className="rounded-lg p-1 text-amber-700 hover:bg-amber-100"
-                  aria-label="Tutup pesan suara"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {aiError && (
-              <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-700 flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{aiError}</span>
-              </div>
-            )}
-
-            {saveSuccessMsg && (
-              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-medium text-emerald-800 flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                <span>{saveSuccessMsg}</span>
-              </div>
-            )}
-
-            {/* Hasil Rekomendasi AI (Checklist Kartu) */}
-            {aiSuggestions.length > 0 && (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 sm:p-5 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      Hasil Rekomendasi Tujuan Pembelajaran ({aiSuggestions.length} TP)
-                    </h3>
-                    <p className="text-xs text-slate-600">
-                      Centang TP yang ingin digunakan, ubah kalimat jika perlu, lalu klik Simpan TP Terpilih.
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAiSuggestions((prev) => prev.map((i) => ({ ...i, selected: true })))
-                      }
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      Pilih Semua
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAiSuggestions((prev) => prev.map((i) => ({ ...i, selected: false })))
-                      }
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      Batalkan Pilihan
-                    </button>
-                    <button
-                      type="button"
-                      disabled={aiLoading}
-                      onClick={() => handleGenerateTp()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      Generate Ulang
-                    </button>
-                  </div>
-                </div>
-
-                {hasDuplicateSelected && (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-800 flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
-                    <span>
-                      Sebagian TP yang dicentang terdeteksi mirip atau sama dengan TP yang sudah ada di Master TP. Periksa kembali untuk menghindari duplikasi.
-                    </span>
-                  </div>
-                )}
-
-                <div className="space-y-2.5">
-                  {aiSuggestions.map((item, idx) => (
-                    <div
-                      key={item.key}
-                      className={`rounded-xl border p-3 flex items-start gap-3 transition-colors ${
-                        item.selected
-                          ? 'border-emerald-300 bg-white'
-                          : 'border-slate-200 bg-slate-50/70 opacity-75'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={item.selected}
-                        onChange={() => toggleSuggestion(item.key)}
-                        className="mt-1.5 h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                        aria-label={`Pilih rekomendasi TP ${idx + 1}`}
-                      />
-                      <div className="flex-1 min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <div className="flex flex-wrap items-center gap-1.5 text-slate-500">
-                            <span className="font-semibold text-emerald-700">TP {idx + 1}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-medium text-slate-700">{item.bab}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate max-w-md">{item.materi}</span>
-                          </div>
-                          {item.isDuplicate && (
-                            <span className="text-[11px] font-semibold text-amber-700">
-                              Sudah ada di Master TP
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={item.deskripsi}
-                            onChange={(e) => updateSuggestionText(item.key, e.target.value)}
-                            className="flex-1 rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
-                          />
-                          <VoiceInputButton
-                            currentValue={item.deskripsi}
-                            onTranscriptChange={(text) => updateSuggestionText(item.key, text)}
-                            onError={setVoiceError}
-                            label={`Voice typing rekomendasi TP ${idx + 1}`}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex items-center justify-between pt-2">
-                  <span className="text-xs text-slate-600 tabular-nums">
-                    {selectedCount} dari {aiSuggestions.length} TP dipilih
-                  </span>
-                  <button
-                    type="button"
-                    disabled={selectedCount === 0}
-                    onClick={handleSaveSelectedAiTps}
-                    className="rounded-xl bg-emerald-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors"
-                  >
-                    SIMPAN TP TERPILIH ({selectedCount})
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
+          )}
 
           {/* DAFTAR MASTER TP */}
           <section className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
@@ -814,8 +446,16 @@ export const MasterTpView: React.FC = () => {
                   Belum ada Tujuan Pembelajaran untuk {activeSubject.name}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Gunakan form AI Pembuat TP Otomatis di atas atau klik Tambah TP Manual.
+                  Klik Tambah TP Manual di atas untuk menulis TP atau menyusun beberapa TP sekaligus dengan AI.
                 </p>
+                <button
+                  type="button"
+                  onClick={openAddManual}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  Tambah TP Manual
+                </button>
               </div>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -912,7 +552,7 @@ export const MasterTpView: React.FC = () => {
         >
           <form
             onSubmit={handleSaveManualTp}
-            className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-xl p-6 space-y-4"
+            className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white border border-slate-200 shadow-xl p-6 space-y-4 custom-scrollbar"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">
@@ -995,25 +635,146 @@ export const MasterTpView: React.FC = () => {
             </div>
 
             <div>
-              <div className="flex items-center justify-between mb-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                 <label className="block text-xs font-medium text-slate-700">
                   Deskripsi Tujuan Pembelajaran
                 </label>
-                <VoiceInputButton
-                  currentValue={tpDescInput}
-                  onTranscriptChange={setTpDescInput}
-                  onError={setVoiceError}
-                  label="Voice typing Deskripsi TP"
-                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={modalAiLoading}
+                    onClick={handleGenerateTpInModal}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    {modalAiLoading ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Membuat...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Buat dengan AI
+                      </>
+                    )}
+                  </button>
+                  <VoiceInputButton
+                    currentValue={tpDescInput}
+                    onTranscriptChange={setTpDescInput}
+                    onError={setVoiceError}
+                    label="Voice typing Deskripsi TP"
+                  />
+                </div>
               </div>
+
+              {modalAiError && (
+                <div className="mb-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs text-rose-700">
+                  {modalAiError}
+                </div>
+              )}
+
+              {modalAiItems.length > 0 && !editingTp && (
+                <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 tabular-nums">
+                      Pilih hasil TP dari AI ({selectedModalAiItems.length}/{modalAiItems.length}{' '}
+                      dipilih)
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModalAiItems((prev) => prev.map((i) => ({ ...i, selected: true })))
+                        }
+                        className="text-emerald-700 hover:text-emerald-800"
+                      >
+                        Pilih Semua
+                      </button>
+                      <span className="text-slate-300" aria-hidden="true">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setModalAiItems((prev) => prev.map((i) => ({ ...i, selected: false })))
+                        }
+                        className="text-slate-600 hover:text-slate-800"
+                      >
+                        Batal Pilih
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1 custom-scrollbar">
+                    {modalAiItems.map((item, idx) => (
+                      <div
+                        key={item.key}
+                        className={`rounded-lg border p-2 flex items-center gap-2 transition-colors ${
+                          item.selected
+                            ? 'border-emerald-300 bg-white'
+                            : 'border-slate-200 bg-slate-50/70 opacity-80'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={item.selected}
+                          onChange={() => toggleModalAiItem(item.key)}
+                          aria-label={`Pilih TP AI ${idx + 1}`}
+                          className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                        />
+                        <input
+                          type="text"
+                          value={item.text}
+                          onChange={(e) => updateModalAiItemText(item.key, e.target.value)}
+                          className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 focus:outline-none"
+                        />
+                        {item.isDuplicate && (
+                          <span className="text-[10px] font-semibold text-amber-700 whitespace-nowrap">
+                            Sudah ada
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <textarea
-                rows={3}
-                required
+                rows={modalAiItems.length > 0 && !editingTp ? 2 : 3}
+                required={Boolean(editingTp) || selectedModalAiItems.length === 0}
                 value={tpDescInput}
                 onChange={(e) => setTpDescInput(e.target.value)}
-                placeholder="Contoh: mengidentifikasi keberagaman suku bangsa di Indonesia."
+                placeholder={
+                  modalAiItems.length > 0 && !editingTp
+                    ? 'Opsional: tambah 1 deskripsi TP manual lainnya...'
+                    : 'Contoh: mengidentifikasi keberagaman suku bangsa di Indonesia.'
+                }
                 className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
               />
+
+              {editingTp && modalAiItems.length > 1 && (
+                <div className="mt-2 space-y-1">
+                  <p className="text-[11px] font-medium text-slate-500">
+                    Alternatif lain dari AI (klik untuk memilih):
+                  </p>
+                  <div className="max-h-28 overflow-y-auto space-y-1 pr-1 custom-scrollbar">
+                    {modalAiItems.map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => setTpDescInput(item.text)}
+                        className={`w-full text-left rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                          tpDescInput === item.text
+                            ? 'border-emerald-400 bg-emerald-50 text-emerald-900 font-medium'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {item.text}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -1026,9 +787,13 @@ export const MasterTpView: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 tabular-nums"
               >
-                Simpan TP
+                {editingTp
+                  ? 'Simpan TP'
+                  : modalBatchAddCount > 1
+                    ? `Simpan ${modalBatchAddCount} TP`
+                    : 'Simpan TP'}
               </button>
             </div>
           </form>
